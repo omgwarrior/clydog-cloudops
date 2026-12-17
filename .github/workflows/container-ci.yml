@@ -72,12 +72,39 @@ jobs:
             -p 127.0.0.1:8010:8010 \
             "${IMAGE_NAME}:${GITHUB_SHA}"
 
+      - name: Wait for container readiness
+        run: |
+          for attempt in $(seq 1 45); do
+            state=$(docker inspect               --format '{{.State.Status}}' cloudops-ci)
+
+            health=$(docker inspect               --format '{{.State.Health.Status}}' cloudops-ci)
+
+            echo "Attempt ${attempt}: state=${state}, health=${health}"
+
+            if [ "$state" != "running" ]; then
+              docker logs cloudops-ci
+              exit 1
+            fi
+
+            if [ "$health" = "healthy" ]; then
+              echo "Container is ready"
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Container readiness timeout"
+          docker inspect cloudops-ci
+          docker logs cloudops-ci
+          exit 1
+
       - name: Application smoke tests
         run: |
           curl --fail --silent --show-error \
             --retry 15 \
             --retry-delay 2 \
-            --retry-connrefused \
+            --retry-connrefused --retry-all-errors \
             http://127.0.0.1:8010/health \
             | jq -e '.status == "healthy"'
 
