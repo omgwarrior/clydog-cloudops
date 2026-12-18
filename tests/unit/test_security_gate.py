@@ -9,6 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/security_gate.py"
+EXPECTED_IMAGE_ID = "sha256:" + "a" * 64
 
 
 @pytest.fixture
@@ -35,12 +36,18 @@ def report():
     }
 
 
-def execute_gate(tmp_path, report):
+def execute_gate(tmp_path, report, expected_image_id=EXPECTED_IMAGE_ID):
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report))
 
     return subprocess.run(
-        [sys.executable, str(SCRIPT), str(path)],
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(path),
+            "--expected-image-id",
+            expected_image_id,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -127,7 +134,13 @@ def test_invalid_json(tmp_path):
     path.write_text("not valid JSON")
 
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(path)],
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(path),
+            "--expected-image-id",
+            EXPECTED_IMAGE_ID,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -143,6 +156,8 @@ def test_missing_report(tmp_path):
             sys.executable,
             str(SCRIPT),
             str(tmp_path / "missing.json"),
+            "--expected-image-id",
+            EXPECTED_IMAGE_ID,
         ],
         capture_output=True,
         text=True,
@@ -246,3 +261,43 @@ def test_non_blocking_vulnerability(tmp_path, report, severity):
 
     assert result.returncode == 0
     assert json.loads(result.stdout)["release_approved"] is True
+
+
+def test_matching_image_identity(tmp_path, report):
+    result = execute_gate(tmp_path, report, EXPECTED_IMAGE_ID)
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["image_id"] == EXPECTED_IMAGE_ID
+
+
+def test_mismatched_image_identity(tmp_path, report):
+    result = execute_gate(tmp_path, report, "sha256:" + "b" * 64)
+
+    summary = json.loads(result.stdout)
+
+    assert result.returncode == 2
+    assert summary["release_approved"] is False
+    assert "Image identity mismatch" in summary["error"]
+
+
+def test_invalid_expected_image_identity(tmp_path, report):
+    result = execute_gate(tmp_path, report, "invalid")
+
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["release_approved"] is False
+
+
+def test_missing_expected_image_identity(tmp_path, report):
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+    assert result.returncode == 2
+    assert "--expected-image-id" in result.stderr

@@ -13,7 +13,7 @@ lint:
 >ruff check src tests scripts
 
 typecheck:
->mypy src/cloudops scripts/security_gate.py
+>mypy src/cloudops scripts/security_gate.py scripts/image_identity.py
 
 test:
 >pytest --cov=cloudops --cov-report=term-missing --cov-report=xml --cov-fail-under=90
@@ -21,7 +21,7 @@ test:
 
 security-test:
 >mkdir -p artifacts/coverage
->COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.security" python -m pytest tests/unit/test_security_gate.py --cov --cov-config=configs/coverage/security.coveragerc --cov-report=term-missing --cov-report=xml:artifacts/coverage/security-coverage.xml --cov-fail-under=90
+>COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.security" python -m pytest tests/unit/test_security_gate.py tests/unit/test_image_identity.py --cov --cov-config=configs/coverage/security.coveragerc --cov-report=term-missing --cov-report=xml:artifacts/coverage/security-coverage.xml --cov-fail-under=90
 
 security:
 >bandit -r src scripts

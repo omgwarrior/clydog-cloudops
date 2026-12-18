@@ -57,7 +57,7 @@ class TrivyReport:
         self.image_id = ""
         self.findings: list[Vulnerability] = []
 
-    def validate(self) -> None:
+    def validate(self, expected_image_id: str) -> None:
         if not isinstance(self.report, dict):
             raise ValueError("Report must be a JSON object")
 
@@ -78,6 +78,15 @@ class TrivyReport:
             r"sha256:[a-f0-9]{64}", image_id
         ):
             raise ValueError("Missing or invalid image identity")
+
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_image_id):
+            raise ValueError("Invalid expected image identity")
+
+        if image_id != expected_image_id:
+            raise ValueError(
+                "Image identity mismatch: "
+                f"expected {expected_image_id}, scanned {image_id}"
+            )
 
         self.image_id = image_id
 
@@ -161,11 +170,16 @@ class SecurityPolicy:
 def main() -> int:
     parser = argparse.ArgumentParser(description="CloudOps container security gate")
     parser.add_argument("report", type=Path)
+    parser.add_argument(
+        "--expected-image-id",
+        required=True,
+        help="Independently obtained Docker image ID",
+    )
     args = parser.parse_args()
 
     try:
         report = TrivyReport(json.loads(args.report.read_text()))
-        report.validate()
+        report.validate(args.expected_image_id)
         summary = SecurityPolicy().evaluate(report)
 
     except (OSError, ValueError) as error:

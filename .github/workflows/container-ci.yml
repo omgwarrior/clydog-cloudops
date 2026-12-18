@@ -129,6 +129,15 @@ jobs:
           docker save "${IMAGE_NAME}:${GITHUB_SHA}" \
             -o artifacts/cloudops-image.tar
 
+      - name: Calculate image configuration identity
+        run: |
+          EXPECTED_IMAGE_ID=$(python scripts/image_identity.py artifacts/cloudops-image.tar)
+
+          printf '%s\n' "$EXPECTED_IMAGE_ID" > artifacts/image-identity.txt
+          sha256sum artifacts/cloudops-image.tar > artifacts/image-archive.sha256
+
+          echo "Expected configuration identity: $EXPECTED_IMAGE_ID"
+
       - name: Trivy vulnerability scan
         run: |
           docker volume create trivy-cache
@@ -165,8 +174,13 @@ jobs:
 
       - name: Evaluate Python security policy
         run: |
+          sha256sum --check artifacts/image-archive.sha256
+
+          EXPECTED_IMAGE_ID=$(cat artifacts/image-identity.txt)
+
           python scripts/security_gate.py \
-            artifacts/container-vulnerabilities.json
+            artifacts/container-vulnerabilities.json \
+            --expected-image-id "$EXPECTED_IMAGE_ID"
 
       - name: Upload security evidence
         if: always()
@@ -176,6 +190,8 @@ jobs:
           path: |
             artifacts/container-vulnerabilities.json
             artifacts/container-sbom.json
+            artifacts/image-identity.txt
+            artifacts/image-archive.sha256
           retention-days: 14
           if-no-files-found: warn
 
