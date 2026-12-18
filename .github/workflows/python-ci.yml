@@ -14,6 +14,10 @@ on:
 
   workflow_dispatch:
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
 
@@ -29,10 +33,12 @@ jobs:
 
     steps:
       - name: Checkout source code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
 
       - name: Configure Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
           cache: pip
@@ -44,34 +50,16 @@ jobs:
           python -m pip install -e '.[dev]'
           python -m pip check
 
-      - name: Validate formatting
-        run: ruff format --check src tests
-
-      - name: Python linting
-        run: ruff check src tests
-
-      - name: Static type checking
-        run: mypy src/cloudops
-
-      - name: Automated testing and coverage
-        run: |
-          pytest \
-            --cov=cloudops \
-            --cov-report=term-missing \
-            --cov-report=xml \
-            --cov-fail-under=90
-
-      - name: Source code security scanning
-        run: bandit -r src
-
-      - name: Dependency vulnerability scanning
-        run: pip-audit
+      - name: Execute centralized quality gates
+        run: make check
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: python-coverage
-          path: coverage.xml
+          path: |
+            coverage.xml
+            artifacts/coverage/security-coverage.xml
           retention-days: 14
           if-no-files-found: ignore

@@ -1,0 +1,248 @@
+"""Automated container security policy tests."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/security_gate.py"
+
+
+@pytest.fixture
+def report():
+    return {
+        "SchemaVersion": 2,
+        "ArtifactType": "container_image",
+        "Metadata": {
+            "ImageID": "sha256:" + "a" * 64,
+        },
+        "Results": [
+            {
+                "Target": "test-image (debian)",
+                "Class": "os-pkgs",
+                "Type": "debian",
+                "Vulnerabilities": [],
+            },
+            {
+                "Target": "Python",
+                "Class": "lang-pkgs",
+                "Type": "python-pkg",
+            },
+        ],
+    }
+
+
+def execute_gate(tmp_path, report):
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+
+def test_clean_report(tmp_path, report):
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["release_approved"] is True
+
+
+@pytest.mark.parametrize("severity", ["HIGH", "CRITICAL"])
+@pytest.mark.parametrize("fixed_version", ["", "2.0"])
+def test_blocking_vulnerability(tmp_path, report, severity, fixed_version):
+    report["Results"][0]["Vulnerabilities"] = [
+        {
+            "VulnerabilityID": "TEST-001",
+            "PkgName": "test-package",
+            "InstalledVersion": "1.0",
+            "Severity": severity,
+            "FixedVersion": fixed_version,
+        }
+    ]
+
+    result = execute_gate(tmp_path, report)
+    summary = json.loads(result.stdout)
+
+    assert result.returncode == 1
+    assert summary["release_approved"] is False
+    assert summary["fix_available"] == int(bool(fixed_version))
+
+
+def test_missing_python_coverage(tmp_path, report):
+    report["Results"].pop()
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_missing_os_coverage(tmp_path, report):
+    report["Results"].pop(0)
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_missing_image_identity(tmp_path, report):
+    report["Metadata"] = {}
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_invalid_schema(tmp_path, report):
+    report["SchemaVersion"] = 999
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_malformed_vulnerability(tmp_path, report):
+    report["Results"][0]["Vulnerabilities"] = [{"Severity": "HIGH"}]
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_empty_report(tmp_path):
+    result = execute_gate(tmp_path, {})
+
+    assert result.returncode == 2
+
+
+def test_invalid_json(tmp_path):
+    path = tmp_path / "invalid.json"
+    path.write_text("not valid JSON")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+    assert result.returncode == 2
+
+
+def test_missing_report(tmp_path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(tmp_path / "missing.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["release_approved"] is False
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("ArtifactType", "filesystem"),
+        ("Metadata", []),
+        ("Results", []),
+        ("Results", "invalid"),
+        ("Results", [None]),
+    ],
+)
+def test_invalid_report_structure(tmp_path, report, field, value):
+    report[field] = value
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("Target", ""),
+        ("Class", None),
+        ("Type", 123),
+        ("Vulnerabilities", "invalid"),
+        ("Vulnerabilities", [None]),
+    ],
+)
+def test_invalid_scan_target(tmp_path, report, field, value):
+    report["Results"][0][field] = value
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("Severity", "INVALID"),
+        ("FixedVersion", 123),
+        ("PkgName", ""),
+        ("InstalledVersion", None),
+    ],
+)
+def test_invalid_vulnerability_fields(tmp_path, report, field, value):
+    vulnerability = {
+        "VulnerabilityID": "TEST-002",
+        "PkgName": "test-package",
+        "InstalledVersion": "1.0",
+        "Severity": "HIGH",
+        "FixedVersion": "",
+    }
+
+    vulnerability[field] = value
+    report["Results"][0]["Vulnerabilities"] = [vulnerability]
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_invalid_image_digest(tmp_path, report):
+    report["Metadata"]["ImageID"] = "sha256:invalid"
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 2
+
+
+def test_non_object_report(tmp_path):
+    result = execute_gate(tmp_path, [])
+
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize("severity", ["LOW", "MEDIUM"])
+def test_non_blocking_vulnerability(tmp_path, report, severity):
+    report["Results"][0]["Vulnerabilities"] = [
+        {
+            "VulnerabilityID": "TEST-003",
+            "PkgName": "test-package",
+            "InstalledVersion": "1.0",
+            "Severity": severity,
+            "FixedVersion": "",
+        }
+    ]
+
+    result = execute_gate(tmp_path, report)
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["release_approved"] is True
