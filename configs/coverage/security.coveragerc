@@ -1,0 +1,14 @@
+[run]
+branch = True
+source =
+    scripts
+patch =
+    subprocess
+
+[report]
+include =
+    */scripts/security_gate.py
+    scripts/image_identity.py
+    scripts/security_gate.py
+show_missing = True
+precision = 2

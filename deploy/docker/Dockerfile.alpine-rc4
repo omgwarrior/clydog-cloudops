@@ -1,0 +1,78 @@
+FROM python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8 AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apk upgrade --no-cache && \
+    apk add --no-cache libstdc++
+
+WORKDIR /build
+
+COPY configs/dependencies/build.txt /requirements/build.txt
+COPY configs/dependencies/runtime.txt /requirements/runtime.txt
+
+RUN python -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install \
+        --require-hashes \
+        --only-binary=:all: \
+        --no-deps \
+        -r /requirements/build.txt && \
+    /opt/venv/bin/python -m pip install \
+        --require-hashes \
+        --only-binary=:all: \
+        --no-deps \
+        -r /requirements/runtime.txt
+
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+
+RUN --network=none /opt/venv/bin/python -m pip wheel \
+        --no-deps \
+        --no-build-isolation \
+        --wheel-dir /wheels \
+        . && \
+    sha256sum /wheels/*.whl > /wheels/SHA256SUMS
+
+RUN --network=none sha256sum -c /wheels/SHA256SUMS && \
+    /opt/venv/bin/python -m pip install \
+        --no-index \
+        --no-deps \
+        /wheels/*.whl && \
+    /opt/venv/bin/python -m pip check && \
+    /opt/venv/bin/python -m pip uninstall \
+        --yes setuptools wheel pip
+
+FROM python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8 AS runtime
+
+RUN apk upgrade --no-cache && \
+    apk add --no-cache libstdc++
+
+RUN /usr/local/bin/python -m pip uninstall --yes pip && \
+    rm -rf /usr/local/lib/python3.12/ensurepip
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN addgroup -S -g 10001 cloudops && \
+    adduser -S -D -H -u 10001 -G cloudops cloudops
+
+COPY --from=builder /opt/venv /opt/venv
+
+RUN /opt/venv/bin/python -c \
+    "import importlib.util; assert importlib.util.find_spec('pip') is None; assert importlib.util.find_spec('ensurepip') is None" && \
+    /opt/venv/bin/python -c \
+    "import fastapi, uvicorn, psutil, grpc, pydantic_core, boto3; from cloudops.api.main import app; print(app.title)"
+
+WORKDIR /app
+
+USER 10001:10001
+
+EXPOSE 8010
+
+HEALTHCHECK --interval=30s --timeout=5s \
+    --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3).close()"]
+
+CMD ["uvicorn", "cloudops.api.main:app", \
+     "--host", "0.0.0.0", "--port", "8010"]

@@ -1,0 +1,11 @@
+[run]
+branch = True
+source = scripts
+patch = subprocess
+
+[report]
+include =
+    */scripts/compare_vulnerabilities.py
+    scripts/compare_vulnerabilities.py
+show_missing = True
+precision = 2
