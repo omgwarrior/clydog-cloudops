@@ -178,3 +178,16 @@ U.S. Marine Corps Veteran
 Active development. Technologies and architectural components
 listed above represent the intended implementation roadmap.
 Completed capabilities will be documented as they are verified.
+
+## Governed Agentic AI
+
+ClyDog CloudOps includes an evidence-grounded security investigation
+agent using local Ollama/Qwen models, structured output, read-only
+tool calling, deterministic security priorities, and auditable
+remediation recommendations.
+
+[Agentic AI architecture and demonstration](docs/security/agentic-ai-demo.md)
+
+The security policy remains independent of AI decisions. Neither
+the model nor its tools can authorize infrastructure changes or
+production releases.

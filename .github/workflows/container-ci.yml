@@ -48,7 +48,7 @@ jobs:
         run: make install
 
       - name: Enforce advisory policy regression coverage
-        run: make advisory-test intelligence-test intelligence-policy-test intelligence-collection-test
+        run: make advisory-test intelligence-test intelligence-policy-test intelligence-collection-test ai-test
 
       - name: Build Docker image
         run: |

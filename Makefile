@@ -70,3 +70,11 @@ intelligence-policy-test:
 intelligence-collection-test:
 >mkdir -p artifacts/coverage
 >COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.intelligence-collection" python -m pytest -o addopts='' -q tests/unit/test_intelligence_collection.py --cov=cloudops.security.intelligence_collection --cov-branch --cov-report=term-missing --cov-report=xml:artifacts/coverage/intelligence-collection-coverage.xml --cov-fail-under=100
+
+.PHONY: ai-review ai-test
+
+ai-test:
+>python -m pytest -o addopts='' -q tests/unit/test_ai_remediation.py
+
+ai-review:
+>python -m cloudops.security.ai_remediation --agent --evidence-dir "$(EVIDENCE_DIR)" --expected-image-id "$(IMAGE_ID)" --output "$(OUTPUT)"
