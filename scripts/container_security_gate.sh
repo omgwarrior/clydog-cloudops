@@ -35,6 +35,16 @@ docker exec "$CONTAINER_ID" \
     /bin/cat /lib/apk/db/installed \
     > "$EVIDENCE_DIR/apk-installed.db"
 
+ALPINE_RELEASE=$(docker exec "$CONTAINER_ID" \
+    /bin/cat /etc/alpine-release)
+
+if ! [[ "$ALPINE_RELEASE" =~ ^3\.25\.[0-9]+$ ]]; then
+    echo "RELEASE BLOCKED: Unsupported Alpine release"
+    exit 2
+fi
+
+ALPINE_BRANCH="${ALPINE_RELEASE%.*}"
+
 echo "=== Download Current Alpine Security Advisories ==="
 
 for repository in main community; do
@@ -47,7 +57,7 @@ for repository in main community; do
         --proto-redir '=https' \
         --retry 3 \
         --max-time 90 \
-        "https://secdb.alpinelinux.org/v3.25/${repository}.json" \
+        "https://secdb.alpinelinux.org/v${ALPINE_BRANCH}/${repository}.json" \
         --output "$EVIDENCE_DIR/alpine-${repository}-secdb.json"
 done
 
@@ -73,18 +83,73 @@ python scripts/alpine_advisory_gate.py \
     --expected-image-id "$EXPECTED_IMAGE_ID" \
     || ADVISORY_STATUS=$?
 
+echo "=== Mandatory Intelligence Collection ==="
+
+COLLECTION_STATUS=2
+INTELLIGENCE_STATUS=2
+
+if [ "$ADVISORY_STATUS" -le 1 ] && \
+   [ -s "$EVIDENCE_DIR/advisory-reconciliation.json" ]; then
+
+    COLLECTION_STATUS=0
+
+    python -m cloudops.security.intelligence_collection \
+        --evidence-dir "$EVIDENCE_DIR" \
+        --release-branch "$ALPINE_BRANCH" \
+        --expected-image-id "$EXPECTED_IMAGE_ID" \
+        || COLLECTION_STATUS=$?
+
+    if [ "$COLLECTION_STATUS" -eq 0 ]; then
+
+        PACKAGE_COUNT=$(python - "$EVIDENCE_DIR/apk-installed.db" <<'COUNT'
+import sys
+from pathlib import Path
+from cloudops.security.apk_inventory import ApkInventory
+
+print(len(ApkInventory.from_file(Path(sys.argv[1]))))
+COUNT
+)
+
+        echo "=== Mandatory Intelligence Policy ==="
+
+        INTELLIGENCE_STATUS=0
+
+        python scripts/intelligence_gate.py \
+            --advisory "$EVIDENCE_DIR/advisory-reconciliation.json" \
+            --source "$EVIDENCE_DIR/source-reconciliation.json" \
+            --osv "$EVIDENCE_DIR/osv-assessment.json" \
+            --expected-image-id "$EXPECTED_IMAGE_ID" \
+            --expected-package-count "$PACKAGE_COUNT" \
+            > "$EVIDENCE_DIR/intelligence-decision.json" \
+            || INTELLIGENCE_STATUS=$?
+    fi
+fi
+
 PASSED=false
 
 if [ "$TRIVY_STATUS" -eq 0 ] && \
-   [ "$ADVISORY_STATUS" -eq 0 ]; then
+   [ "$ADVISORY_STATUS" -eq 0 ] && \
+   [ "$COLLECTION_STATUS" -eq 0 ] && \
+   [ "$INTELLIGENCE_STATUS" -eq 0 ]; then
     PASSED=true
 fi
 
-printf '{"trivy_exit_code":%d,"advisory_exit_code":%d,"security_gate_passed":%s,"production_release_authorized":false}\n' \
-    "$TRIVY_STATUS" \
-    "$ADVISORY_STATUS" \
-    "$PASSED" \
-    > "$EVIDENCE_DIR/release-gate.json"
+jq -n \
+    --argjson trivy "$TRIVY_STATUS" \
+    --argjson advisory "$ADVISORY_STATUS" \
+    --argjson collection "$COLLECTION_STATUS" \
+    --argjson intelligence "$INTELLIGENCE_STATUS" \
+    --argjson passed "$PASSED" \
+    '{
+        trivy_exit_code: $trivy,
+        advisory_exit_code: $advisory,
+        intelligence_collection_exit_code: $collection,
+        intelligence_exit_code: $intelligence,
+        security_gate_passed: $passed,
+        production_release_authorized: false
+    }' > "$EVIDENCE_DIR/release-gate.json"
+
+python -m json.tool "$EVIDENCE_DIR/release-gate.json" >/dev/null
 
 cat "$EVIDENCE_DIR/release-gate.json"
 

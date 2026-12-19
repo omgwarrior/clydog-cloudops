@@ -13,7 +13,7 @@ lint:
 >ruff check src tests scripts
 
 typecheck:
->mypy src/cloudops scripts/security_gate.py scripts/image_identity.py scripts/compare_vulnerabilities.py scripts/alpine_advisory_gate.py
+>mypy src/cloudops scripts/security_gate.py scripts/image_identity.py scripts/compare_vulnerabilities.py scripts/alpine_advisory_gate.py scripts/intelligence_gate.py
 
 test:
 >pytest --cov=cloudops --cov-report=term-missing --cov-report=xml --cov-fail-under=90
@@ -29,7 +29,7 @@ security:
 audit:
 >pip-audit
 
-check: lint typecheck test security-test comparison-test security audit advisory-test
+check: lint typecheck test security-test comparison-test security audit advisory-test intelligence-test intelligence-policy-test intelligence-collection-test
 
 run:
 >python -m uvicorn cloudops.api.main:app --host 127.0.0.1 --port 8010 --reload
@@ -52,3 +52,21 @@ container-security-gate:
 advisory-test:
 >mkdir -p artifacts/coverage
 >COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.advisory" python -m pytest -o addopts='' -q tests/unit/test_advisory_policy.py tests/unit/test_alpine_advisory_gate.py --cov=cloudops.security.advisory_policy --cov-branch --cov-report=term-missing --cov-report=xml:artifacts/coverage/advisory-coverage.xml --cov-fail-under=100
+
+.PHONY: intelligence-test
+
+intelligence-test:
+>mkdir -p artifacts/coverage
+>COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.intelligence" python -m pytest -o addopts='' -q tests/unit/test_vulnerability_intelligence.py --cov=cloudops.security.vulnerability_intelligence --cov-branch --cov-report=term-missing --cov-report=xml:artifacts/coverage/intelligence-coverage.xml --cov-fail-under=100
+
+.PHONY: intelligence-policy-test
+
+intelligence-policy-test:
+>mkdir -p artifacts/coverage
+>COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.intelligence-policy" python -m pytest -o addopts='' -q tests/unit/test_intelligence_policy.py --cov=cloudops.security.intelligence_policy --cov=scripts.intelligence_gate --cov-branch --cov-report=term-missing --cov-report=xml:artifacts/coverage/intelligence-policy-coverage.xml --cov-fail-under=100
+
+.PHONY: intelligence-collection-test
+
+intelligence-collection-test:
+>mkdir -p artifacts/coverage
+>COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.intelligence-collection" python -m pytest -o addopts='' -q tests/unit/test_intelligence_collection.py --cov=cloudops.security.intelligence_collection --cov-branch --cov-report=term-missing --cov-report=xml:artifacts/coverage/intelligence-collection-coverage.xml --cov-fail-under=100
