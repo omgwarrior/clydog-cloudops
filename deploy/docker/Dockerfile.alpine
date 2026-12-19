@@ -1,0 +1,57 @@
+FROM python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8 AS builder
+
+ARG PIP_VERSION=26.2.0
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apk upgrade --no-cache && \
+    apk add --no-cache build-base linux-headers
+
+WORKDIR /build
+
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+
+RUN python -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install \
+        --upgrade "pip==${PIP_VERSION}" && \
+    /opt/venv/bin/python -m pip install . && \
+    /opt/venv/bin/python -m pip check && \
+    /opt/venv/bin/python -m pip uninstall --yes pip
+
+FROM python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8 AS runtime
+
+RUN apk upgrade --no-cache && \
+    apk add --no-cache libstdc++
+
+RUN /usr/local/bin/python -m pip uninstall --yes pip
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN addgroup -S -g 10001 cloudops && \
+    adduser -S -D -H -u 10001 -G cloudops cloudops
+
+COPY --from=builder /opt/venv /opt/venv
+
+RUN /usr/local/bin/python -c \
+    "import importlib.util; assert importlib.util.find_spec('pip') is None" && \
+    /opt/venv/bin/python -c \
+    "import importlib.util; assert importlib.util.find_spec('pip') is None" && \
+    /opt/venv/bin/python -c \
+    "from cloudops.api.main import app; print(app.title)"
+
+WORKDIR /app
+
+USER 10001:10001
+
+EXPOSE 8010
+
+HEALTHCHECK --interval=30s --timeout=5s \
+    --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3).close()"]
+
+CMD ["uvicorn", "cloudops.api.main:app", \
+     "--host", "0.0.0.0", "--port", "8010"]

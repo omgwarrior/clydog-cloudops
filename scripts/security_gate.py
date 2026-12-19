@@ -35,7 +35,7 @@ class Vulnerability:
         if severity not in {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"}:
             raise ValueError(f"Invalid severity: {severity}")
 
-        fixed_version = record.get("FixedVersion") or ""
+        fixed_version = record.get("FixedVersion", "")
 
         if not isinstance(fixed_version, str):
             raise ValueError("Invalid FixedVersion")
@@ -55,9 +55,17 @@ class TrivyReport:
     def __init__(self, report: dict[str, Any]) -> None:
         self.report = report
         self.image_id = ""
+        self.os_family = ""
+        self.os_version = ""
+        self.package_counts: dict[str, int] = {}
+        self.validated = False
         self.findings: list[Vulnerability] = []
 
     def validate(self, expected_image_id: str) -> None:
+        self.validated = False
+        self.findings = []
+        self.package_counts = {}
+
         if not isinstance(self.report, dict):
             raise ValueError("Report must be a JSON object")
 
@@ -90,6 +98,23 @@ class TrivyReport:
 
         self.image_id = image_id
 
+        os_metadata = metadata.get("OS")
+
+        if not isinstance(os_metadata, dict):
+            raise ValueError("Missing operating system metadata")
+
+        os_family = os_metadata.get("Family")
+        os_version = os_metadata.get("Name")
+
+        if not isinstance(os_family, str) or os_family not in {"debian", "alpine"}:
+            raise ValueError("Unsupported operating system family")
+
+        if not isinstance(os_version, str) or not os_version.strip():
+            raise ValueError("Missing operating system version")
+
+        self.os_family = os_family
+        self.os_version = os_version
+
         results = self.report.get("Results")
 
         if not isinstance(results, list) or not results:
@@ -115,6 +140,33 @@ class TrivyReport:
             if not isinstance(scan_type, str) or not scan_type.strip():
                 raise ValueError("Invalid scan type")
 
+            if scan_class == "os-pkgs" and scan_type != self.os_family:
+                raise ValueError("Inconsistent operating system scan type")
+
+            if scan_class == "os-pkgs" or (
+                scan_class == "lang-pkgs" and scan_type == "python-pkg"
+            ):
+                packages = result.get("Packages")
+
+                if not isinstance(packages, list) or not packages:
+                    raise ValueError("Missing package inventory")
+
+                for package in packages:
+                    if not isinstance(package, dict):
+                        raise ValueError("Invalid package inventory record")
+
+                    for field in ("Name", "Version"):
+                        value = package.get(field)
+
+                        if not isinstance(value, str) or not value.strip():
+                            raise ValueError(
+                                f"Invalid package inventory field: {field}"
+                            )
+
+                self.package_counts[scan_class] = self.package_counts.get(
+                    scan_class, 0
+                ) + len(packages)
+
             coverage.add((scan_class, scan_type))
 
             records = result.get("Vulnerabilities")
@@ -132,7 +184,7 @@ class TrivyReport:
                 findings.append(Vulnerability.from_record(record))
 
         required_coverage = {
-            ("os-pkgs", "debian"),
+            ("os-pkgs", self.os_family),
             ("lang-pkgs", "python-pkg"),
         }
 
@@ -140,22 +192,35 @@ class TrivyReport:
             raise ValueError("Incomplete OS or Python scan coverage")
 
         self.findings = findings
+        self.validated = True
 
 
 class SecurityPolicy:
-    """Reject all HIGH and CRITICAL vulnerability findings."""
+    """Reject HIGH, CRITICAL and UNKNOWN vulnerability findings."""
 
     def evaluate(self, report: TrivyReport) -> dict[str, Any]:
+        if not report.validated:
+            raise ValueError("Security report has not been validated")
+
         blocked = [
             finding
             for finding in report.findings
-            if finding.severity in {"HIGH", "CRITICAL"}
+            if finding.severity in {"HIGH", "CRITICAL", "UNKNOWN"}
         ]
 
         fixable = [finding for finding in blocked if finding.fixed_version]
 
         return {
             "image_id": report.image_id,
+            "os_family": report.os_family,
+            "os_version": report.os_version,
+            "package_counts": report.package_counts,
+            "total_findings": len(report.findings),
+            "unknown": sum(
+                finding.severity == "UNKNOWN" for finding in report.findings
+            ),
+            "low": sum(finding.severity == "LOW" for finding in report.findings),
+            "medium": sum(finding.severity == "MEDIUM" for finding in report.findings),
             "critical": sum(finding.severity == "CRITICAL" for finding in blocked),
             "high": sum(finding.severity == "HIGH" for finding in blocked),
             "unique_blocking_ids": len(

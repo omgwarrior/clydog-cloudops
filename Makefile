@@ -13,7 +13,7 @@ lint:
 >ruff check src tests scripts
 
 typecheck:
->mypy src/cloudops scripts/security_gate.py scripts/image_identity.py
+>mypy src/cloudops scripts/security_gate.py scripts/image_identity.py scripts/compare_vulnerabilities.py scripts/alpine_advisory_gate.py
 
 test:
 >pytest --cov=cloudops --cov-report=term-missing --cov-report=xml --cov-fail-under=90
@@ -29,9 +29,26 @@ security:
 audit:
 >pip-audit
 
-check: lint typecheck test security-test security audit
+check: lint typecheck test security-test comparison-test security audit advisory-test
 
 run:
 >python -m uvicorn cloudops.api.main:app --host 127.0.0.1 --port 8010 --reload
 
 .PHONY: security-test
+
+.PHONY: comparison-test
+
+comparison-test:
+>mkdir -p artifacts/coverage
+>COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.comparison" python -m pytest tests/unit/test_compare_vulnerabilities.py --cov --cov-config=configs/coverage/comparison.coveragerc --cov-report=term-missing --cov-report=xml:artifacts/coverage/comparison-coverage.xml --cov-fail-under=90
+
+.PHONY: container-security-gate
+
+container-security-gate:
+>bash scripts/container_security_gate.sh "$(IMAGE_REF)" "$(CONTAINER_NAME)" "$(ARCHIVE)" "$(SCAN_REPORT)" "$(EVIDENCE_DIR)"
+
+.PHONY: advisory-test
+
+advisory-test:
+>mkdir -p artifacts/coverage
+>COVERAGE_FILE="$(CURDIR)/artifacts/coverage/.coverage.advisory" python -m pytest -o addopts='' -q tests/unit/test_advisory_policy.py tests/unit/test_alpine_advisory_gate.py --cov=cloudops.security.advisory_policy --cov-branch --cov-report=term-missing --cov-report=xml:artifacts/coverage/advisory-coverage.xml --cov-fail-under=100

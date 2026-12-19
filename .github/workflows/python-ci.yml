@@ -61,5 +61,6 @@ jobs:
           path: |
             coverage.xml
             artifacts/coverage/security-coverage.xml
+            artifacts/coverage/comparison-coverage.xml
           retention-days: 14
           if-no-files-found: ignore
