@@ -125,3 +125,19 @@ monitoring-up:
 
 monitoring-down:
 >bash infra/observability/monitoring.sh down
+
+.PHONY: showcase
+
+showcase:
+>cat docs/portfolio/SHOWCASE.md
+>sha256sum -c artifacts/sre-lab/evidence.sha256
+>gh pr view 2 --json url,state,mergeStateStatus
+
+.PHONY: showcase-live
+
+showcase-live:
+>$(MAKE) portfolio-demo
+>$(MAKE) platform-static-test platform-verify
+>python infra/vault/lab.py
+>$(MAKE) sre-lab sre-incident-demo
+>$(MAKE) showcase

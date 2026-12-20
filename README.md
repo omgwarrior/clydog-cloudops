@@ -191,3 +191,9 @@ remediation recommendations.
 The security policy remains independent of AI decisions. Neither
 the model nor its tools can authorize infrastructure changes or
 production releases.
+
+## Engineering Demonstration
+
+[Engineering Portfolio](docs/portfolio/SHOWCASE.md)
+
+Run `make showcase-live` for the laboratory demonstration.
