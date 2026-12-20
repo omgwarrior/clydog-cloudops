@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  - name: ClyDog Prometheus
+    uid: clydog-prometheus
+    type: prometheus
+    access: proxy
+    url: http://clydog-prometheus:9090
+    isDefault: true
+    editable: false

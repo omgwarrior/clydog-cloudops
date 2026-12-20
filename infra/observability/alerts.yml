@@ -1,0 +1,37 @@
+groups:
+  - name: clydog-sre
+    rules:
+      - alert: ClyDogExporterDown
+        expr: up{job="clydog-sre"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          scope: lab
+        annotations:
+          summary: SRE exporter is unavailable
+
+      - alert: ClyDogNodeCollectionFailed
+        expr: clydog_sre_collection_success == 0
+        for: 30s
+        labels:
+          severity: warning
+          scope: lab
+        annotations:
+          summary: Kubernetes collection failed
+
+      - alert: ClyDogNodeNotReady
+        expr: clydog_sre_nodes_ready < clydog_sre_nodes
+        for: 30s
+        labels:
+          severity: warning
+          scope: lab
+        annotations:
+          summary: Kubernetes node readiness degraded
+
+      - alert: ClyDogHealthProbeFailed
+        expr: increase(clydog_sre_probe_total{result="failure"}[1m]) > 0
+        labels:
+          severity: warning
+          scope: lab
+        annotations:
+          summary: Synthetic application health probe failed
