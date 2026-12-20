@@ -106,3 +106,22 @@ platform-static-test:
 >bash infra/platform-lab/static-test.sh
 
 enterprise-lab: platform-static-test platform-verify vault-lab
+
+.PHONY: sre-lab
+
+sre-lab:
+>bash infra/observability/run.sh
+
+.PHONY: sre-incident-demo
+
+sre-incident-demo:
+>sha256sum -c artifacts/sre-lab/evidence.sha256
+>python infra/observability/incident.py
+
+.PHONY: monitoring-up monitoring-down
+
+monitoring-up:
+>bash infra/observability/monitoring.sh up
+
+monitoring-down:
+>bash infra/observability/monitoring.sh down
