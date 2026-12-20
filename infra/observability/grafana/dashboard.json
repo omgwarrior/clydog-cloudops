@@ -1,0 +1,139 @@
+{
+  "uid": "clydog-sre",
+  "title": "ClyDog CloudOps \u2014 SRE Monitoring",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Exporter availability",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "clydog-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"clydog-sre\"}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Ready Kubernetes nodes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "clydog-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clydog_sre_nodes_ready"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Total Kubernetes nodes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "clydog-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clydog_sre_nodes"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Successful health probes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "clydog-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clydog_sre_probe_total{result=\"success\"}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Failed health probes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "clydog-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clydog_sre_probe_total{result=\"failure\"}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Synthetic p95 latency (seconds)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "clydog-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(clydog_sre_probe_duration_seconds_bucket[5m])))"
+        }
+      ]
+    }
+  ]
+}

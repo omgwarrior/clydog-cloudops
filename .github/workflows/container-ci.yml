@@ -1,0 +1,225 @@
+name: Container CI and DevSecOps
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: clydog-cloudops
+  TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  container-security:
+    name: Container Build and Security Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+
+      - name: Install Python test dependencies
+        run: make install
+
+      - name: Enforce advisory policy regression coverage
+        run: make advisory-test intelligence-test intelligence-policy-test intelligence-collection-test ai-test
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: '1.17.3'
+          terraform_wrapper: false
+
+      - name: Install pinned Ansible Core
+        run: python -m pip install ansible-core==2.16.3
+
+      - name: Validate enterprise infrastructure
+        run: make platform-static-test
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --pull \
+            --file deploy/docker/Dockerfile.alpine-rc4 \
+            --tag "${IMAGE_NAME}:${GITHUB_SHA}" \
+            .
+
+      - name: Inspect container image
+        run: |
+          docker image inspect \
+            "${IMAGE_NAME}:${GITHUB_SHA}" \
+            --format 'User={{.Config.User}} Size={{.Size}}'
+
+          test "$(docker image inspect \
+            "${IMAGE_NAME}:${GITHUB_SHA}" \
+            --format '{{.Config.User}}')" = "10001:10001"
+
+      - name: Start hardened container
+        run: |
+          docker run -d \
+            --name cloudops-ci \
+            --cpus=1 \
+            --memory=512m \
+            --memory-swap=512m \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            -p 127.0.0.1:8010:8010 \
+            "${IMAGE_NAME}:${GITHUB_SHA}"
+
+      - name: Wait for container readiness
+        run: |
+          for attempt in $(seq 1 45); do
+            state=$(docker inspect               --format '{{.State.Status}}' cloudops-ci)
+
+            health=$(docker inspect               --format '{{.State.Health.Status}}' cloudops-ci)
+
+            echo "Attempt ${attempt}: state=${state}, health=${health}"
+
+            if [ "$state" != "running" ]; then
+              docker logs cloudops-ci
+              exit 1
+            fi
+
+            if [ "$health" = "healthy" ]; then
+              echo "Container is ready"
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Container readiness timeout"
+          docker inspect cloudops-ci
+          docker logs cloudops-ci
+          exit 1
+
+      - name: Application smoke tests
+        run: |
+          curl --fail --silent --show-error \
+            --retry 15 \
+            --retry-delay 2 \
+            --retry-connrefused --retry-all-errors \
+            http://127.0.0.1:8010/health \
+            | jq -e '.status == "healthy"'
+
+          curl -fsS \
+            http://127.0.0.1:8010/api/v1/inventory/linux \
+            | jq -e '.logical_cpus >= 1'
+
+          curl -fsS \
+            http://127.0.0.1:8010/metrics \
+            | grep cloudops_http_requests_total
+
+          test "$(docker exec cloudops-ci id -u)" = "10001"
+
+      - name: Export container image
+        run: |
+          mkdir -p artifacts
+
+          docker save "${IMAGE_NAME}:${GITHUB_SHA}" \
+            -o artifacts/cloudops-image.tar
+
+      - name: Calculate image configuration identity
+        run: |
+          EXPECTED_IMAGE_ID=$(python scripts/image_identity.py artifacts/cloudops-image.tar)
+
+          printf '%s\n' "$EXPECTED_IMAGE_ID" > artifacts/image-identity.txt
+          sha256sum artifacts/cloudops-image.tar > artifacts/image-archive.sha256
+
+          echo "Expected configuration identity: $EXPECTED_IMAGE_ID"
+
+      - name: Trivy vulnerability scan
+        run: |
+          docker volume create trivy-cache
+
+          docker run --rm \
+            --cpus=2 \
+            --memory=2g \
+            -v trivy-cache:/root/.cache/trivy \
+            -v "${PWD}/artifacts:/scan:ro" \
+            "${TRIVY_IMAGE}" image \
+            --input /scan/cloudops-image.tar \
+            --scanners vuln \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --list-all-pkgs \
+            --format json \
+            --exit-code 0 \
+            > artifacts/container-vulnerabilities.json
+
+      - name: Generate CycloneDX SBOM
+        run: |
+          docker run --rm \
+            --cpus=2 \
+            --memory=2g \
+            -v trivy-cache:/root/.cache/trivy \
+            -v "${PWD}/artifacts:/scan:ro" \
+            "${TRIVY_IMAGE}" image \
+            --input /scan/cloudops-image.tar \
+            --format cyclonedx \
+            > artifacts/container-sbom.json
+
+          jq -e '
+            .bomFormat == "CycloneDX"
+            and (.components | length > 0)
+          ' artifacts/container-sbom.json
+
+      - name: Enforce mandatory container security policy
+        run: |
+          sha256sum --check artifacts/image-archive.sha256
+
+          make container-security-gate \
+            IMAGE_REF="${IMAGE_NAME}:${GITHUB_SHA}" \
+            CONTAINER_NAME=cloudops-ci \
+            ARCHIVE=artifacts/cloudops-image.tar \
+            SCAN_REPORT=artifacts/container-vulnerabilities.json \
+            EVIDENCE_DIR=artifacts/advisory-gate
+
+      - name: Upload security evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: container-security-reports
+          path: |
+            artifacts/container-vulnerabilities.json
+            artifacts/container-sbom.json
+            artifacts/image-identity.txt
+            artifacts/image-archive.sha256
+            artifacts/advisory-gate/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Container diagnostics and cleanup
+        if: always()
+        run: |
+          docker logs cloudops-ci || true
+          docker rm -f cloudops-ci || true
+          docker volume rm trivy-cache || true
+          rm -f artifacts/cloudops-image.tar
