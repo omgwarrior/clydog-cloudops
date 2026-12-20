@@ -78,3 +78,31 @@ ai-test:
 
 ai-review:
 >python -m cloudops.security.ai_remediation --agent --evidence-dir "$(EVIDENCE_DIR)" --expected-image-id "$(IMAGE_ID)" --output "$(OUTPUT)"
+
+.PHONY: portfolio-demo
+
+portfolio-demo:
+>bash scripts/portfolio_demo.sh
+
+.PHONY: platform-lab-plan platform-lab-apply
+
+platform-lab-plan:
+>bash infra/platform-lab/run.sh plan
+
+platform-lab-apply:
+>bash infra/platform-lab/run.sh apply
+
+.PHONY: vault-lab
+
+vault-lab:
+>python infra/vault/lab.py
+
+.PHONY: platform-verify platform-static-test enterprise-lab
+
+platform-verify:
+>bash infra/platform-lab/verify.sh
+
+platform-static-test:
+>bash infra/platform-lab/static-test.sh
+
+enterprise-lab: platform-static-test platform-verify vault-lab

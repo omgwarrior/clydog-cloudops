@@ -1,0 +1,50 @@
+---
+- name: Collect Linux and Windows platform inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Collect Linux operating system facts
+      ansible.builtin.setup:
+        filter:
+          - ansible_distribution
+          - ansible_distribution_version
+          - ansible_kernel
+          - ansible_architecture
+          - ansible_processor_vcpus
+          - ansible_memtotal_mb
+      register: linux_inventory
+
+    - name: Collect native Windows inventory
+      ansible.builtin.command:
+        argv:
+          - powershell.exe
+          - -NoProfile
+          - -NonInteractive
+          - -Command
+          - |
+            $ErrorActionPreference = 'Stop'
+            $os = Get-CimInstance Win32_OperatingSystem
+            @{
+              caption = $os.Caption
+              version = $os.Version
+              build = $os.BuildNumber
+              architecture = $os.OSArchitecture
+              powershell = $PSVersionTable.PSVersion.ToString()
+            } | ConvertTo-Json -Compress
+      register: windows_inventory
+      changed_when: false
+
+    - name: Save machine-readable inventory
+      ansible.builtin.copy:
+        dest: "{{ inventory_out }}"
+        mode: "0600"
+        content: >-
+          {{
+            {
+              'linux': linux_inventory.ansible_facts,
+              'windows': windows_inventory.stdout | from_json,
+              'production_release_authorized': false
+            } | to_nice_json
+          }}
